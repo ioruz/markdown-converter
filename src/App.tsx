@@ -4,7 +4,6 @@ import {
   Button,
   Center,
   Flex,
-  Icon,
   Progress,
   Select,
   Text,
@@ -13,6 +12,9 @@ import {
   createListCollection,
 } from "@chakra-ui/react";
 import { Toaster, toaster } from "./components/ui/toaster";
+import { UploadIcon } from "./assets/icons";
+
+const API_BASE = import.meta.env.VITE_API_URL || "http://127.0.0.1:5000";
 
 const formats = createListCollection({
   items: [
@@ -22,23 +24,6 @@ const formats = createListCollection({
     { value: "pdf", label: "PDF (.pdf)" },
   ],
 });
-
-const UploadIcon = () => (
-  <Icon size="2xl" color="blue.500">
-    <svg
-      stroke="currentColor"
-      fill="none"
-      strokeWidth="2"
-      viewBox="0 0 24 24"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
-      <polyline points="17 8 12 3 7 8"></polyline>
-      <line x1="12" y1="3" x2="12" y2="15"></line>
-    </svg>
-  </Icon>
-);
 
 const MarkdownConverter = () => {
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
@@ -60,7 +45,6 @@ const MarkdownConverter = () => {
         description: "Please select a Markdown (.md) file.",
         type: "error",
         duration: 3000,
-        // closable: true,
       });
     }
   };
@@ -72,14 +56,13 @@ const MarkdownConverter = () => {
     }
   };
 
-  const handleConvert = () => {
+  const handleConvert = async () => {
     if (!selectedFile) {
       toaster.create({
         title: "No file selected",
         description: "Please upload a Markdown file first.",
         type: "warning",
         duration: 3000,
-        // closable: true,
       });
       return;
     }
@@ -87,18 +70,53 @@ const MarkdownConverter = () => {
     setIsConverting(true);
     setProgress(10);
 
-    const interval = setInterval(() => {
-      setProgress((prev) => {
-        if (prev >= 100) {
-          clearInterval(interval);
-          setIsConverting(false);
-          const fakeName = selectedFile.name.replace(/\.md$/i, `.${format}`);
-          setDownloadLink(fakeName);
-          return 100;
-        }
-        return prev + 10;
+    const formData = new FormData();
+    formData.append("file", selectedFile);
+    formData.append("format", format[0]);
+
+    try {
+      const res = await fetch(`${API_BASE}/convert`, {
+        method: "POST",
+        body: formData,
       });
-    }, 200);
+      const data = await res.json();
+      const jobId = data.job_id;
+      if (!jobId) throw new Error("Job ID not returned from server");
+
+      const eventSource = new EventSource(`${API_BASE}/progress/${jobId}`);
+      eventSource.onmessage = (e) => {
+        const p = parseInt(e.data);
+        setProgress(p);
+        if (p >= 100) {
+          eventSource.close();
+          setIsConverting(false);
+          setDownloadLink(`${API_BASE}/download/${jobId}`);
+          toaster.create({
+            title: "Conversion completed",
+            description: "Click download to get your file",
+            type: "success",
+            duration: 3000,
+          });
+        }
+      };
+      eventSource.onerror = () => {
+        toaster.create({
+          title: "Error",
+          description: "Connection lost to server",
+          type: "error",
+          duration: 3000,
+        });
+        eventSource.close();
+      };
+    } catch (err) {
+      toaster.create({
+        title: "Upload failed",
+        description: String(err),
+        type: "error",
+        duration: 3000,
+      });
+      setIsConverting(false);
+    }
   };
 
   return (
@@ -158,13 +176,11 @@ const MarkdownConverter = () => {
           </Text>
           <Select.Root
             collection={formats}
-            // width="300px"
             value={format}
             onValueChange={(e) => setFormat(e.value)}
             bg="white"
           >
             <Select.HiddenSelect />
-            {/* <Select.Label >Select Output Format</Select.Label> */}
             <Select.Control>
               <Select.Trigger>
                 <Select.ValueText placeholder="Select Output Format" />
@@ -193,6 +209,8 @@ const MarkdownConverter = () => {
           <Button
             disabled={isConverting}
             color="white"
+            size="lg"
+            rounded="md"
             bg="teal.500"
             _hover={{ bg: "teal.600" }}
             onClick={handleConvert}
@@ -226,11 +244,10 @@ const MarkdownConverter = () => {
           <Box mt={6} textAlign="center">
             <Text>
               <a
-                href="#"
-                download={downloadLink}
+                href={downloadLink}
                 style={{ color: "#3182ce", fontWeight: "bold" }}
               >
-                Download {downloadLink}
+                Download Converted File
               </a>
             </Text>
           </Box>
